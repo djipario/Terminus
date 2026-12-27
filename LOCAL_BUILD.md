@@ -46,5 +46,5 @@ before installing on a non-jailbroken device.
 ## Scope
 
 The original-motion change is described in the `iphone16-1-24a446` branch.
-Its validation status is recorded in the fork's release notes and pull request
-description; do not treat a successful build as hardware validation.
+Its validation status is recorded in `device_profiles/iphone16,1-24a446.json`;
+do not treat a successful build as hardware validation.
