@@ -9031,8 +9031,9 @@ cleanup:
 
 enum {
     RCDuoOverlaySpillBytes = 80,
-    RCDuoOverlayTableMax = 0x140,
+    RCDuoOverlayTableMax = 0x400,
     RCDuoOverlayPhasePauseSeconds = 12,
+    RCDuoOverlayWaypointCount = 25,
 };
 
 static BOOL RCDuoTranslateSharedCacheAddress(
@@ -9284,7 +9285,7 @@ static BOOL RCDuoRunOverlay(
         KRWDuoSystemValueEquals("hw.machine", "iPhone16,1") &&
         KRWDuoSystemValueEquals("kern.osversion", "24A446");
     if (fastMotionOverlay) {
-        RCLog(logger, @"RC DUO OVERLAY plan=fast-motion path=position reason=SpringBoard-watchdog-budget");
+        RCLog(logger, @"RC DUO OVERLAY plan=fast-motion path=original-lissajous reason=SpringBoard-watchdog-budget");
     }
     uint64_t objcMsgSend = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT,
                                                          "objc_msgSend");
@@ -9296,6 +9297,10 @@ static BOOL RCDuoRunOverlay(
     uint64_t difftimeFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT,
                                                          "difftime");
     uint64_t atofFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "atof");
+    uint64_t cgPathCreateMutableFn = (uint64_t)(uintptr_t)dlsym(
+        RTLD_DEFAULT, "CGPathCreateMutable");
+    uint64_t cgPathAddLinesFn = (uint64_t)(uintptr_t)dlsym(
+        RTLD_DEFAULT, "CGPathAddLines");
     uint64_t runLoopFn = (uint64_t)(uintptr_t)dlsym(
         RTLD_DEFAULT, "CFRunLoopRunInMode");
     void *runLoopModeSymbol = dlsym(
@@ -9303,7 +9308,9 @@ static BOOL RCDuoRunOverlay(
     uint64_t runLoopMode = runLoopModeSymbol ?
         *(uint64_t *)runLoopModeSymbol : 0;
     if (!objcMsgSend || !mallocFn || !memsetFn || !setjmpFn ||
-        !difftimeFn || !atofFn || !runLoopFn || !runLoopMode) {
+        !difftimeFn || !atofFn || !runLoopFn || !runLoopMode ||
+        (fastMotionOverlay &&
+         (!cgPathCreateMutableFn || !cgPathAddLinesFn))) {
         if (error) *error = RCError(164,
             @"shared-cache call targets were unavailable");
         return NO;
@@ -9320,11 +9327,12 @@ static BOOL RCDuoRunOverlay(
         signer, "UIImageSymbolConfiguration");
     uint64_t stringClass = RCDuoClass(signer, "NSString");
     uint64_t numberClass = RCDuoClass(signer, "NSNumber");
-    uint64_t valueClass = RCDuoClass(signer, "NSValue");
     uint64_t animationClass = RCDuoClass(signer, "CABasicAnimation");
+    uint64_t keyframeClass = RCDuoClass(signer, "CAKeyframeAnimation");
     uint64_t timingClass = RCDuoClass(signer, "CAMediaTimingFunction");
     if (!appClass || !windowClass || !imageClass || !imageViewClass ||
-        !stringClass || !numberClass || !valueClass || !animationClass) {
+        !stringClass || !numberClass || !animationClass ||
+        (fastMotionOverlay && !keyframeClass)) {
         if (error) *error = RCError(165, @"UIKit class resolution failed");
         return NO;
     }
@@ -9356,23 +9364,38 @@ static BOOL RCDuoRunOverlay(
     length += sizeof(text)
     size_t offsetKeyX = 0, offsetKeyY = 0, offsetKeyBX = 0;
     size_t offsetKeyBY = 0, offsetDurationX = 0, offsetDurationY = 0;
-    size_t offsetStar = 0, offsetMotionPoint = 0, offsetMotionType = 0;
+    size_t offsetStar = 0, offsetMotionPoint = 0;
     if (fastMotionOverlay) {
+        /* The original Demo movement is two independent autoreversing
+         * animations: position.x 50->325 over 2.4s and position.y
+         * 50->617 over 3.2s. Together they form a 19.2s closed
+         * Lissajous loop. Sampling every 0.8s gives the 25 points below:
+         * every direction reversal plus one midpoint per segment. With
+         * the default linear keyframe pacing, each path segment takes
+         * the same 0.8s as the original two animations. */
         RC_DUO_APPEND_TEXT(offsetKeyX, "position");
-        RC_DUO_APPEND_TEXT(offsetDurationX, "2.4");
+        RC_DUO_APPEND_TEXT(offsetDurationX, "19.2");
         RC_DUO_APPEND_TEXT(offsetStar, "star.fill");
         length = (length + 7) & ~(size_t)7;
         offsetMotionPoint = length;
-        CGPoint destination = {325.0, 617.0};
-        if (length + sizeof(destination) > sizeof(table)) return NO;
-        memcpy(table + length, &destination, sizeof(destination));
-        length += sizeof(destination);
-        const char *pointType = @encode(CGPoint);
-        size_t typeLength = strlen(pointType) + 1;
-        if (length + typeLength > sizeof(table)) return NO;
-        offsetMotionType = length;
-        memcpy(table + length, pointType, typeLength);
-        length += typeLength;
+        CGPoint waypoints[RCDuoOverlayWaypointCount] = {0};
+        for (NSUInteger step = 0;
+             step < RCDuoOverlayWaypointCount; ++step) {
+            /* x reverses every 3 samples (2.4s), y every 4 (3.2s). */
+            NSUInteger xStep = step % 6;
+            NSUInteger yStep = step % 8;
+            CGFloat xFraction = xStep <= 3 ?
+                (CGFloat)xStep / 3.0 : (CGFloat)(6 - xStep) / 3.0;
+            CGFloat yFraction = yStep <= 4 ?
+                (CGFloat)yStep / 4.0 : (CGFloat)(8 - yStep) / 4.0;
+            waypoints[step] = (CGPoint){
+                50.0 + 275.0 * xFraction,
+                50.0 + 567.0 * yFraction,
+            };
+        }
+        if (length + sizeof(waypoints) > sizeof(table)) return NO;
+        memcpy(table + length, waypoints, sizeof(waypoints));
+        length += sizeof(waypoints);
     } else {
         RC_DUO_APPEND_TEXT(offsetKeyX, "position.x");
         RC_DUO_APPEND_TEXT(offsetKeyY, "position.y");
@@ -9525,10 +9548,11 @@ static BOOL RCDuoRunOverlay(
             "layer", 0, 0, 0, 0, 0, &layer, logger, error)) return NO;
 
     if (fastMotionOverlay) {
-        /* One CGPoint animation gives two-dimensional motion with one
-         * CoreAnimation object.  This keeps the main-thread hijack below
+        /* One keyframe animation over a closed CGPath reproduces the
+         * original Lissajous movement while still using a single
+         * CoreAnimation object. This keeps the main-thread hijack below
          * the watchdog window observed on this exact build. */
-        uint64_t key = 0, animation = 0, destination = 0;
+        uint64_t key = 0, animation = 0;
         if (!RCDuoRemoteMessage(signer, targetThread,
                 targetOriginalOptions, exceptionPort, pending,
                 pendingActive, objcMsgSend, stringClass,
@@ -9536,19 +9560,30 @@ static BOOL RCDuoRunOverlay(
                 0, 0, 0, &key, logger, error) || !key ||
             !RCDuoRemoteMessage(signer, targetThread,
                 targetOriginalOptions, exceptionPort, pending,
-                pendingActive, objcMsgSend, animationClass,
+                pendingActive, objcMsgSend, keyframeClass,
                 "animationWithKeyPath:", 1, key, 0, 0, 0,
-                &animation, logger, error) || !animation ||
-            !RCDuoRemoteMessage(signer, targetThread,
+                &animation, logger, error) || !animation) return NO;
+
+        uint64_t motionPath = 0;
+        uint64_t pathArguments[4] = {0};
+        if (!RCDuoRemoteDispatch(signer, targetThread,
                 targetOriginalOptions, exceptionPort, pending,
-                pendingActive, objcMsgSend, valueClass,
-                "valueWithBytes:objCType:", 2,
-                buffer + offsetMotionPoint, buffer + offsetMotionType,
-                0, 0, &destination, logger, error) || !destination ||
+                pendingActive, cgPathCreateMutableFn, pathArguments, 0,
+                NULL, 0, &motionPath, logger, error,
+                @"motion-path-create") || !motionPath) return NO;
+        pathArguments[0] = motionPath;
+        pathArguments[1] = 0;
+        pathArguments[2] = buffer + offsetMotionPoint;
+        pathArguments[3] = RCDuoOverlayWaypointCount;
+        if (!RCDuoRemoteDispatch(signer, targetThread,
+                targetOriginalOptions, exceptionPort, pending,
+                pendingActive, cgPathAddLinesFn, pathArguments, 4,
+                NULL, 0, NULL, logger, error,
+                @"motion-path-bounces") ||
             !RCDuoRemoteMessage(signer, targetThread,
                 targetOriginalOptions, exceptionPort, pending,
                 pendingActive, objcMsgSend, animation,
-                "setToValue:", 1, destination, 0, 0, 0,
+                "setPath:", 1, motionPath, 0, 0, 0,
                 NULL, logger, error)) return NO;
         arguments[0] = buffer + offsetDurationX;
         if (!RCDuoRemoteDispatch(signer, targetThread,
@@ -9573,11 +9608,6 @@ static BOOL RCDuoRunOverlay(
                 NULL, logger, error) ||
             !RCDuoRemoteMessage(signer, targetThread,
                 targetOriginalOptions, exceptionPort, pending,
-                pendingActive, objcMsgSend, animation,
-                "setAutoreverses:", 1, 1, 0, 0, 0,
-                NULL, logger, error) ||
-            !RCDuoRemoteMessage(signer, targetThread,
-                targetOriginalOptions, exceptionPort, pending,
                 pendingActive, objcMsgSend, layer,
                 "addAnimation:forKey:", 2, animation, 0, 0, 0,
                 NULL, logger, error)) return NO;
@@ -9586,7 +9616,7 @@ static BOOL RCDuoRunOverlay(
                 pendingActive, objcMsgSend, window, "setHidden:", 1, 0,
                 0, 0, 0, NULL, logger, error)) return NO;
         RCLog(logger,
-              @"RC DUO CALL overlay=PASS mode=fast-motion window=0x%016llx image_view=0x%016llx restore=outer-run-loop",
+              @"RC DUO CALL overlay=PASS mode=fast-motion path=original-lissajous window=0x%016llx image_view=0x%016llx restore=outer-run-loop",
               window, imageView);
         return YES;
     }
