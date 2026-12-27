@@ -29,6 +29,8 @@ def main() -> None:
     for value in (
         "iPhone12,8",
         "24B156",
+        "iPhone16,1",
+        "iPhone16,2",
         "iPhone19,2",
         "24A446",
         "iPhone19,4",
