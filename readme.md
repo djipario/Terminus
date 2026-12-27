@@ -114,6 +114,12 @@ The `iPhone16,1` / `24A446` profile and animated Demo route were validated on
 an iPhone 15 Pro running iOS 27.0.1. The exact-build record is in
 [`device_profiles/iphone16,1-24a446.json`](device_profiles/iphone16,1-24a446.json).
 
+The `iPhone16,1` fast-motion route uses one keyframe animation to reproduce
+the original 19.2-second X/Y overlay motion. A run with that path passed on
+the same device with verified thread-state restoration; the timing and limits
+are recorded in the profile. As with the base validation, this is one run and
+does not establish long-term reliability.
+
 ## KASLR slide recovery
 
 Terminus now recovers the slide from freed kernel-stack pages. A truncated

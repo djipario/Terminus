@@ -137,6 +137,20 @@
       "trap_to_restore_seconds": 54.952,
       "reboot": "target_handler_retained=1 reason=threads-ro-rotated reboot_required=1",
       "scope": "One successful animated overlay run on physical iPhone16,1/24A446; no long-term reliability claim."
+    },
+    "motion_validation": {
+      "date": "2026-12-27",
+      "path": "original-lissajous",
+      "kaslr_slide": "0x36ff8000",
+      "runtime_base": "0xfffffff03e004000",
+      "overlay": "RC DUO CALL overlay=PASS mode=fast-motion path=original-lissajous",
+      "restore": "RC DUO RESTORE verified=1 repeat_exception=0",
+      "result": "RC DUO PASS function=remote-call pid=37 restore=state,fields,task-guard handler=retained replaceable_same_boot=1",
+      "trap_to_restore_seconds": 60.963,
+      "overlay_pass_seconds": 57.401,
+      "setjmp_spills": 7,
+      "reboot": "target_handler_retained=1 reason=threads-ro-rotated reboot_required=1",
+      "scope": "One successful final-motion Demo run on physical iPhone16,1/24A446; no panic observed. No long-term reliability claim. The trap-to-restore interval is 60.963 s, slightly above the ~60 s watchdog interval cited in PR #33; the earlier fast-motion run measured 54.952 s."
     }
   }
 }
