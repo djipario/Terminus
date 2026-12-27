@@ -1,7 +1,8 @@
-import SwiftUI
 import UIKit
 
-struct ContentView: View {
+/// UIKit equivalent of the upstream SwiftUI ContentView. The phase labels,
+/// button states and post-completion suspend/exit behavior are unchanged.
+final class DemoViewController: UIViewController {
     private enum Phase: Int {
         case idle = 0
         case kaslr = 1
@@ -14,9 +15,13 @@ struct ContentView: View {
         case remote3 = 8       // remotecall'ing... (3/3)
     }
 
-    @State private var phase: Phase = .idle
+    private var phase: Phase = .idle {
+        didSet { updateButton() }
+    }
+    private let runButton = UIButton(type: .system)
+    private var didAutoRun = false
 
-    private var title: String {
+    private var statusTitle: String {
         switch phase {
         case .idle: return "do it"
         case .failed: return "failed — reboot and try again"
@@ -38,27 +43,48 @@ struct ContentView: View {
         phase == .idle || phase == .done
     }
 
-    var body: some View {
-        VStack {
-            Spacer()
-            Button(action: run) {
-                Text(title)
-                    .foregroundColor(isBlue ? .blue : .primary)
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Demo"
+        navigationItem.largeTitleDisplayMode = .never
+        view.backgroundColor = .systemBackground
+
+        runButton.setTitle(statusTitle, for: .normal)
+        runButton.titleLabel?.font = .systemFont(ofSize: 17)
+        runButton.addTarget(self, action: #selector(runButtonTapped),
+                            for: .touchUpInside)
+        runButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(runButton)
+
+        NSLayoutConstraint.activate([
+            runButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            runButton.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            runButton.leadingAnchor.constraint(
+                greaterThanOrEqualTo: view.leadingAnchor, constant: 20),
+        ])
+        updateButton()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if CommandLine.arguments.contains("--auto-run") && !didAutoRun {
+            didAutoRun = true
+            // Give the first frame a moment to render before starting.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self.run()
             }
-            .buttonStyle(.plain)
-            .disabled(!isEnabled)
-            Spacer()
         }
-        .navigationTitle("Demo")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            if CommandLine.arguments.contains("--auto-run") {
-                // Give the first frame a moment to render before starting.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    run()
-                }
-            }
-        }
+    }
+
+    private func updateButton() {
+        runButton.setTitle(statusTitle, for: .normal)
+        runButton.isEnabled = isEnabled
+        runButton.setTitleColor(isBlue ? .systemBlue : .label,
+                                for: .normal)
+    }
+
+    @objc private func runButtonTapped() {
+        run()
     }
 
     private func run() {
@@ -66,10 +92,11 @@ struct ContentView: View {
         phase = .kaslr
         // Long exploit phases: keep the display from sleeping mid-run.
         UIApplication.shared.isIdleTimerDisabled = true
-        RemoteCallRun { newPhase in
+        RemoteCallRun { [weak self] newPhase in
             DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
                 if let mapped = Phase(rawValue: Int(newPhase.rawValue)) {
-                    phase = mapped
+                    strongSelf.phase = mapped
                     if mapped == .failed {
                         UIApplication.shared.isIdleTimerDisabled = false
                     } else if mapped == .done {
